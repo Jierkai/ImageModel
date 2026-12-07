@@ -1,39 +1,40 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
-  CheckCircle2,
+  Check,
+  Combine,
   Crosshair,
-  Layers,
-  List,
-  SlidersHorizontal,
+  Edit3,
+  MousePointerClick,
+  Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-vue-next';
+import { Empty } from 'ant-design-vue';
 import { useWorkbenchStore } from '../stores/workbench';
-import type { HeightSource } from '../types';
+import type { EditStatus, HeightSource } from '../types';
 import { polygonBbox } from '../utils/geometry';
 
 const store = useWorkbenchStore();
 
-const SOURCE_META: Record<HeightSource, { label: string; colorClass: string; dotClass: string }> = {
-  ndsm: {
-    label: 'nDSM 实测',
-    colorClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-    dotClass: 'bg-emerald-400',
-  },
-  default: {
-    label: '默认兜底',
-    colorClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-    dotClass: 'bg-amber-400',
-  },
-  manual: {
-    label: '人工精修',
-    colorClass: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-    dotClass: 'bg-blue-400',
-  },
+const SOURCE_META: Record<HeightSource, { label: string; tagClass: string; dotClass: string }> = {
+  ndsm: { label: 'nDSM 实测', tagClass: 'src-tag--ndsm', dotClass: 'src-dot--ndsm' },
+  default: { label: '默认兜底', tagClass: 'src-tag--default', dotClass: 'src-dot--default' },
+  manual: { label: '人工精修', tagClass: 'src-tag--manual', dotClass: 'src-dot--manual' },
 };
 
+const EDIT_STATUS_LABEL: Record<EditStatus, string> = {
+  ai_raw: 'AI 原始',
+  edited: '已精修',
+  verified: '已核验',
+};
+
+const simpleEmpty = Empty.PRESENTED_IMAGE_SIMPLE;
+
 const tab = ref<'inspect' | 'list'>('inspect');
+const searchId = ref('');
+const sortBy = ref<'id' | 'height_desc' | 'area_desc'>('id');
 
 // Local inputs synchronized with selectedSingleFeature
 const heightInput = ref(9.0);
@@ -57,6 +58,18 @@ watch(
   { immediate: true }
 );
 
+const hasUnsavedChanges = computed(() => {
+  const feat = store.selectedSingleFeature;
+  if (!feat) return false;
+  const p = feat.properties;
+  return (
+    Math.abs(heightInput.value - p.height) > 0.01 ||
+    floorsInput.value !== p.floors ||
+    Math.abs(floorHeightInput.value - p.floor_height) > 0.01 ||
+    Math.abs(baseHeightInput.value - p.base_height) > 0.01
+  );
+});
+
 const counts = computed(() => {
   const c = { all: store.buildings.features.length, ndsm: 0, default: 0, manual: 0 };
   for (const f of store.buildings.features) {
@@ -67,37 +80,85 @@ const counts = computed(() => {
 });
 
 const filteredList = computed(() => {
-  if (store.heightFilter === 'all') return store.buildings.features;
-  return store.buildings.features.filter((f) => f.properties.height_source === store.heightFilter);
+  let list = store.buildings.features;
+  if (store.heightFilter !== 'all') {
+    list = list.filter((f) => f.properties.height_source === store.heightFilter);
+  }
+  const q = searchId.value.trim().replace(/^#/, '');
+  if (q) {
+    list = list.filter((f) => String(f.properties.id).includes(q));
+  }
+  if (sortBy.value === 'height_desc') {
+    return [...list].sort((a, b) => b.properties.height - a.properties.height);
+  }
+  if (sortBy.value === 'area_desc') {
+    return [...list].sort((a, b) => b.properties.area_m2 - a.properties.area_m2);
+  }
+  return list;
 });
 
-const filterTabs = computed(() => [
-  { key: 'all' as const, label: `全部 (${counts.value.all})` },
-  { key: 'ndsm' as const, label: `nDSM (${counts.value.ndsm})` },
-  { key: 'default' as const, label: `默认 (${counts.value.default})` },
-  { key: 'manual' as const, label: `手动 (${counts.value.manual})` },
+const filterOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'ndsm', label: '实测' },
+  { value: 'default', label: '默认' },
+  { value: 'manual', label: '手动' },
+];
+
+const sortOptions = [
+  { value: 'id', label: '按编号' },
+  { value: 'height_desc', label: '高度 ↓' },
+  { value: 'area_desc', label: '面积 ↓' },
+];
+
+const tabOptions = computed(() => [
+  { value: 'inspect', label: '属性与调高' },
+  { value: 'list', label: `建筑列表 (${counts.value.all})` },
 ]);
 
-const batchTargetIds = computed(() =>
-  store.selectedIds.length > 0 ? store.selectedIds : undefined
+const statCells = computed(() => [
+  { key: 'ndsm' as HeightSource, label: 'nDSM 实测', value: counts.value.ndsm },
+  { key: 'default' as HeightSource, label: '默认待核', value: counts.value.default },
+  { key: 'manual' as HeightSource, label: '人工精修', value: counts.value.manual },
+]);
+
+const batchTargetIds = computed(() => (store.selectedIds.length > 0 ? store.selectedIds : undefined));
+const batchScopeNote = computed(() =>
+  store.selectedIds.length > 0
+    ? `作用于已选 ${store.selectedIds.length} 栋`
+    : '未选中时作用于全部默认高度建筑'
 );
 
-function onHeightChange(rawVal: number) {
-  const h = Math.max(1.5, rawVal);
+function onHeightChange(rawVal: number | string | null) {
+  const h = Math.max(1.5, Number(rawVal ?? 0));
   heightInput.value = h;
   floorsInput.value = Math.max(1, Math.round(h / Math.max(1.5, floorHeightInput.value)));
 }
 
-function onFloorsChange(rawVal: number) {
-  const fl = Math.max(1, Math.round(rawVal));
+function onFloorsChange(rawVal: number | string | null) {
+  const fl = Math.max(1, Math.round(Number(rawVal ?? 1)));
   floorsInput.value = fl;
   heightInput.value = Number((fl * floorHeightInput.value).toFixed(2));
 }
 
-function onFloorHeightChange(rawVal: number) {
-  const fh = Math.max(2.0, rawVal);
+function onFloorHeightChange(rawVal: number | string | null) {
+  const fh = Math.max(2.0, Number(rawVal ?? 2));
   floorHeightInput.value = fh;
   heightInput.value = Number((floorsInput.value * fh).toFixed(2));
+}
+
+function onHeightFilterChange(val: string | number) {
+  store.heightFilter = val as HeightSource | 'all';
+}
+
+function jumpToVertexEdit() {
+  if (store.viewMode === '3d') {
+    store.viewMode = 'split';
+  }
+  store.toolMode = 'edit_vertices';
+  const feat = store.selectedSingleFeature;
+  if (feat) {
+    store.requestFlyTo({ bbox: polygonBbox(feat.geometry) });
+  }
 }
 
 async function commitSingleHeight() {
@@ -123,6 +184,15 @@ function handleSelectAllDefault() {
   store.setSelectedIds(ids);
 }
 
+function batchAdjust(mode: 'delta' | 'set' | 'scale', value: number) {
+  void store.batchAdjustHeight({
+    buildingIds: batchTargetIds.value,
+    filterHeightSource: batchTargetIds.value ? undefined : 'default',
+    mode,
+    value,
+  });
+}
+
 function flyToFeature(id: number) {
   const f = store.buildings.features.find((x) => x.properties.id === id);
   if (!f) return;
@@ -132,342 +202,329 @@ function flyToFeature(id: number) {
 </script>
 
 <template>
-  <aside class="w-[310px] bg-gis-panel border-l border-gis-border flex flex-col shrink-0 z-20 overflow-hidden">
-    <!-- Tabs -->
-    <div class="flex border-b border-gis-border text-xs font-medium shrink-0">
-      <button
-        :class="[
-          'flex-1 py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition',
-          tab === 'inspect'
-            ? 'border-sky-500 text-sky-400 bg-gis-surface/40'
-            : 'border-transparent text-slate-400 hover:text-slate-200',
-        ]"
-        @click="tab = 'inspect'"
-      >
-        <SlidersHorizontal class="w-3.5 h-3.5" />
-        <span>属性与调高</span>
-      </button>
-      <button
-        :class="[
-          'flex-1 py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition',
-          tab === 'list'
-            ? 'border-sky-500 text-sky-400 bg-gis-surface/40'
-            : 'border-transparent text-slate-400 hover:text-slate-200',
-        ]"
-        @click="tab = 'list'"
-      >
-        <List class="w-3.5 h-3.5" />
-        <span>建筑列表 ({{ counts.all }})</span>
-      </button>
+  <aside class="z-20 flex w-[320px] shrink-0 flex-col overflow-hidden border-l border-gis-border bg-gis-panel">
+    <div class="shrink-0 border-b border-gis-border px-3 pb-2.5 pt-3">
+      <a-segmented
+        :value="tab"
+        :options="tabOptions"
+        block
+        size="small"
+        @change="(v: string | number) => (tab = v as 'inspect' | 'list')"
+      />
     </div>
 
-    <!-- Content -->
-    <div class="flex-1 overflow-y-auto p-3 space-y-4">
+    <div class="min-h-0 flex-1 overflow-y-auto p-3">
       <template v-if="tab === 'inspect'">
-        <!-- Summary chips -->
-        <div class="grid grid-cols-3 gap-1.5 text-center">
-          <div class="bg-gis-bg border border-gis-border rounded p-1.5">
-            <div class="text-[10px] text-emerald-400">nDSM实测</div>
-            <div class="text-sm font-semibold text-slate-100">{{ counts.ndsm }}</div>
-          </div>
-          <div class="bg-gis-bg border border-gis-border rounded p-1.5">
-            <div class="text-[10px] text-amber-400">默认待核</div>
-            <div class="text-sm font-semibold text-slate-100">{{ counts.default }}</div>
-          </div>
-          <div class="bg-gis-bg border border-gis-border rounded p-1.5">
-            <div class="text-[10px] text-blue-400">人工精修</div>
-            <div class="text-sm font-semibold text-slate-100">{{ counts.manual }}</div>
-          </div>
+        <!-- Height Source Summary KPI Bar -->
+        <div class="mb-3 grid grid-cols-3 divide-x divide-gis-border overflow-hidden rounded-lg border border-gis-border bg-gis-bg text-center">
+          <button
+            v-for="c in statCells"
+            :key="c.key"
+            type="button"
+            class="px-1 py-2 transition hover:bg-gis-surface/70"
+            :title="`查看「${c.label}」建筑列表`"
+            @click="
+              store.heightFilter = c.key;
+              tab = 'list';
+            "
+          >
+            <div class="flex items-center justify-center gap-1 text-[11px] text-slate-400">
+              <span :class="['src-dot', SOURCE_META[c.key].dotClass]" />
+              <span>{{ c.label }}</span>
+            </div>
+            <div class="mt-0.5 text-base font-semibold tabular-nums text-slate-100">{{ c.value }}</div>
+          </button>
         </div>
 
-        <!-- Single Building Inspector -->
-        <div
+        <!-- Single Selected Building Inspector -->
+        <section
           v-if="store.selectedSingleFeature"
-          class="bg-gis-surface/60 border border-gis-border rounded-lg p-3 space-y-3"
+          class="space-y-3 rounded-lg border border-gis-border bg-gis-surface/55 p-3"
         >
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-bold text-white">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span class="text-sm font-semibold tabular-nums text-white">
                 建筑 #{{ store.selectedSingleFeature.properties.id }}
               </span>
-              <span
-                :class="[
-                  'text-[10px] px-1.5 py-0.5 rounded border',
-                  SOURCE_META[store.selectedSingleFeature.properties.height_source]?.colorClass ?? '',
-                ]"
-              >
-                {{
-                  SOURCE_META[store.selectedSingleFeature.properties.height_source]?.label ??
-                  store.selectedSingleFeature.properties.height_source
-                }}
+              <span :class="['src-tag', SOURCE_META[store.selectedSingleFeature.properties.height_source]?.tagClass]">
+                {{ SOURCE_META[store.selectedSingleFeature.properties.height_source]?.label }}
+              </span>
+              <span class="meta-tag text-slate-400">
+                {{ EDIT_STATUS_LABEL[store.selectedSingleFeature.properties.edit_status] ?? store.selectedSingleFeature.properties.edit_status }}
               </span>
             </div>
-            <button
-              title="定位到此建筑"
-              class="p-1 rounded bg-gis-bg hover:bg-slate-700 text-sky-400"
-              @click="store.requestFlyTo({ bbox: polygonBbox(store.selectedSingleFeature.geometry) })"
-            >
-              <Crosshair class="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2 text-[11px] bg-gis-bg/70 rounded p-2">
-            <div>
-              <span class="text-slate-500">占地面积: </span>
-              <span class="text-slate-200 font-mono">
-                {{ store.selectedSingleFeature.properties.area_m2.toFixed(1) }} m²
-              </span>
-            </div>
-            <div>
-              <span class="text-slate-500">AI置信度: </span>
-              <span class="text-slate-200 font-mono">
-                {{ (store.selectedSingleFeature.properties.confidence * 100).toFixed(0) }}%
-              </span>
+            <div class="flex shrink-0 items-center gap-0.5">
+              <a-tooltip title="在地图上定位">
+                <a-button
+                  size="small"
+                  type="text"
+                  class="!h-6 !w-6 !p-0"
+                  @click="store.requestFlyTo({ bbox: polygonBbox(store.selectedSingleFeature!.geometry) })"
+                >
+                  <template #icon><Crosshair class="h-3.5 w-3.5 text-sky-400" /></template>
+                </a-button>
+              </a-tooltip>
+              <a-tooltip title="取消选择">
+                <a-button
+                  size="small"
+                  type="text"
+                  class="!h-6 !w-6 !p-0 text-slate-400 hover:!text-white"
+                  @click="store.setSelectedIds([])"
+                >
+                  <template #icon><X class="h-3.5 w-3.5" /></template>
+                </a-button>
+              </a-tooltip>
             </div>
           </div>
 
-          <!-- Exact height + slider -->
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-slate-300">建筑高度 (m)</span>
-              <input
-                type="number"
-                step="0.5"
-                min="1.5"
-                max="400"
+          <dl class="m-0 grid grid-cols-2 gap-x-3 gap-y-1 rounded-md border border-gis-border/70 bg-gis-bg/75 px-2.5 py-2 text-[11px]">
+            <dt class="text-slate-500">占地面积</dt>
+            <dd class="m-0 text-right font-mono tabular-nums text-slate-200">
+              {{ store.selectedSingleFeature.properties.area_m2.toFixed(1) }} m²
+            </dd>
+            <dt class="text-slate-500">AI 置信度</dt>
+            <dd class="m-0 text-right font-mono tabular-nums text-slate-200">
+              {{ (store.selectedSingleFeature.properties.confidence * 100).toFixed(0) }}%
+            </dd>
+          </dl>
+
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <span class="text-xs text-slate-300">建筑高度（m）</span>
+              <a-input-number
                 :value="heightInput"
-                class="w-20 bg-gis-bg border border-gis-border rounded px-2 py-1 text-right font-mono text-sky-300 focus:border-sky-500 outline-none"
-                @input="onHeightChange(Number(($event.target as HTMLInputElement).value))"
+                :min="1.5"
+                :max="400"
+                :step="0.5"
+                size="small"
+                class="!w-24"
+                @update:value="onHeightChange"
+                @press-enter="commitSingleHeight"
               />
             </div>
-            <input
-              type="range"
-              min="3"
-              max="120"
-              step="0.5"
+            <a-slider
               :value="Math.min(120, heightInput)"
-              class="w-full accent-sky-500"
-              @input="onHeightChange(Number(($event.target as HTMLInputElement).value))"
+              :min="3"
+              :max="120"
+              :step="0.5"
+              :tooltip-open="false"
+              class="!my-1"
+              @change="(v: number | [number, number]) => onHeightChange(v as number)"
             />
           </div>
 
-          <!-- Coupled Floors x Floor Height -->
-          <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-[11px] text-slate-400 mb-1">层数 (Floors)</label>
-              <input
-                type="number"
-                min="1"
-                max="150"
+              <label class="mb-1 block text-[11px] text-slate-400">层数</label>
+              <a-input-number
                 :value="floorsInput"
-                class="w-full bg-gis-bg border border-gis-border rounded px-2 py-1 font-mono text-slate-100 outline-none focus:border-sky-500"
-                @input="onFloorsChange(Number(($event.target as HTMLInputElement).value))"
+                :min="1"
+                :max="150"
+                size="small"
+                class="w-full"
+                @update:value="onFloorsChange"
+                @press-enter="commitSingleHeight"
               />
             </div>
             <div>
-              <label class="block text-[11px] text-slate-400 mb-1">单层层高 (m)</label>
-              <input
-                type="number"
-                step="0.1"
-                min="2.0"
-                max="12.0"
+              <label class="mb-1 block text-[11px] text-slate-400">单层层高（m）</label>
+              <a-input-number
                 :value="floorHeightInput"
-                class="w-full bg-gis-bg border border-gis-border rounded px-2 py-1 font-mono text-slate-100 outline-none focus:border-sky-500"
-                @input="onFloorHeightChange(Number(($event.target as HTMLInputElement).value))"
+                :min="2"
+                :max="12"
+                :step="0.1"
+                size="small"
+                class="w-full"
+                @update:value="onFloorHeightChange"
+                @press-enter="commitSingleHeight"
               />
             </div>
           </div>
 
-          <!-- Base elevation -->
-          <div class="flex items-center justify-between text-xs">
-            <span class="text-slate-400">底面高程 base_height (m)</span>
-            <input
-              v-model.number="baseHeightInput"
-              type="number"
-              step="0.5"
-              class="w-24 bg-gis-bg border border-gis-border rounded px-2 py-1 text-right font-mono text-slate-200 outline-none focus:border-sky-500"
+          <div class="flex items-center justify-between">
+            <label class="text-[11px] text-slate-400">底面高程（m）</label>
+            <a-input-number
+              v-model:value="baseHeightInput"
+              :step="0.5"
+              size="small"
+              class="!w-24"
+              @press-enter="commitSingleHeight"
             />
           </div>
 
-          <div class="flex gap-2 pt-1">
-            <button
-              class="flex-1 flex items-center justify-center gap-1 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium"
-              @click="commitSingleHeight"
+          <div class="flex gap-1.5 pt-1">
+            <a-button type="primary" class="flex-1" @click="commitSingleHeight">
+              <template #icon><Check class="h-3.5 w-3.5" /></template>
+              <span>{{ hasUnsavedChanges ? '应用更改到 3D' : '应用并更新 3D' }}</span>
+            </a-button>
+            <a-tooltip title="2D 顶点级精修">
+              <a-button @click="jumpToVertexEdit">
+                <template #icon><Edit3 class="h-3.5 w-3.5 text-sky-400" /></template>
+              </a-button>
+            </a-tooltip>
+            <a-tooltip title="直角规则化轮廓">
+              <a-button @click="store.regularizeSelected()">
+                <template #icon><Sparkles class="h-3.5 w-3.5 text-emerald-400" /></template>
+              </a-button>
+            </a-tooltip>
+            <a-popconfirm
+              title="删除这栋建筑？"
+              ok-text="删除"
+              cancel-text="取消"
+              ok-type="danger"
+              @confirm="store.deleteSelectedWithHistory()"
             >
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>应用并更新 3D</span>
-            </button>
-            <button
-              title="直角规则化"
-              class="p-1.5 rounded bg-gis-bg hover:bg-slate-700 border border-gis-border text-emerald-400"
-              @click="store.regularizeSelected()"
-            >
-              <Sparkles class="w-3.5 h-3.5" />
-            </button>
-            <button
-              title="删除建筑"
-              class="p-1.5 rounded bg-gis-bg hover:bg-red-950/60 border border-gis-border text-red-400"
-              @click="store.deleteSelectedWithHistory()"
-            >
-              <Trash2 class="w-3.5 h-3.5" />
-            </button>
+              <a-button danger>
+                <template #icon><Trash2 class="h-3.5 w-3.5" /></template>
+              </a-button>
+            </a-popconfirm>
           </div>
-        </div>
+        </section>
 
-        <div
-          v-else
-          class="bg-gis-bg/60 border border-dashed border-gis-border rounded-lg p-3 text-xs text-slate-400 space-y-1"
+        <!-- Multi-Selection Action Card -->
+        <section
+          v-else-if="store.selectedIds.length > 1"
+          class="space-y-2.5 rounded-lg border border-sky-500/40 bg-sky-500/10 p-3 text-xs"
         >
-          <div v-if="store.selectedIds.length > 1" class="text-sky-300 font-medium">
-            已多选 {{ store.selectedIds.length }} 栋建筑，可使用下方批量调高或 2D 工具栏合并/规则化。
-          </div>
-          <template v-else>
-            <div class="text-slate-300 font-medium">未选中单栋建筑</div>
-            <div>• 在 2D 地图点击多边形或 3D 视图点击白模选中</div>
-            <div>• 在 3D 视图选中后可拖动顶面蓝色 Z 轴手柄 60fps 调高</div>
-          </template>
-        </div>
-
-        <!-- Batch Height Section -->
-        <div class="bg-gis-surface/40 border border-gis-border rounded-lg p-3 space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
-            <span class="font-semibold text-slate-200 flex items-center gap-1.5">
-              <Layers class="w-3.5 h-3.5 text-amber-400" />
-              批量高度校核工具
-            </span>
-            <span class="text-[11px] text-slate-400">
-              {{ store.selectedIds.length > 0 ? `作用于已选 ${store.selectedIds.length} 栋` : '作用于默认高度建筑' }}
-            </span>
+            <span class="font-semibold text-sky-200">已选中 {{ store.selectedIds.length }} 栋建筑</span>
+            <a-button type="text" size="small" class="!h-6 !px-1.5 !text-[11px] text-slate-300" @click="store.setSelectedIds([])">
+              取消选择
+            </a-button>
+          </div>
+          <p class="m-0 text-[11px] leading-relaxed text-slate-400">
+            可直接执行合并、批量规则化，或使用下方批量调高统一调整高度。
+          </p>
+          <div class="grid grid-cols-3 gap-1.5">
+            <a-button size="small" @click="store.mergeSelected()">
+              <template #icon><Combine class="h-3.5 w-3.5" /></template>
+              合并
+            </a-button>
+            <a-button size="small" @click="store.regularizeSelected()">
+              <template #icon><Sparkles class="h-3.5 w-3.5 text-emerald-400" /></template>
+              规则化
+            </a-button>
+            <a-popconfirm
+              :title="`删除选中的 ${store.selectedIds.length} 栋建筑？`"
+              ok-text="删除"
+              cancel-text="取消"
+              ok-type="danger"
+              @confirm="store.deleteSelectedWithHistory()"
+            >
+              <a-button size="small" danger>
+                <template #icon><Trash2 class="h-3.5 w-3.5" /></template>
+                删除
+              </a-button>
+            </a-popconfirm>
+          </div>
+        </section>
+
+        <!-- Calm Empty Selection Hint -->
+        <section
+          v-else
+          class="rounded-lg border border-dashed border-gis-border bg-gis-bg/60 px-3.5 py-4 text-center"
+        >
+          <div class="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-gis-surface text-slate-400">
+            <MousePointerClick class="h-4 w-4" />
+          </div>
+          <div class="text-xs font-medium text-slate-200">未选中建筑</div>
+          <p class="mt-1 mb-0 text-[11px] leading-relaxed text-slate-500">
+            在 2D 地图点击多边形，或在 3D 视图点击白模选中单栋；按住 <kbd class="rounded border border-gis-border bg-gis-surface px-1 text-[10px] text-slate-300">Shift</kbd> 可多选。
+          </p>
+        </section>
+
+        <!-- Batch Height Adjustment Card -->
+        <section class="mt-3 space-y-2.5 rounded-lg border border-gis-border bg-gis-surface/40 p-3 text-xs">
+          <div class="flex items-start justify-between gap-2">
+            <span class="font-medium text-slate-200">批量调高</span>
+            <span class="text-right text-[11px] text-slate-500">{{ batchScopeNote }}</span>
           </div>
 
-          <button
-            :disabled="counts.default === 0"
-            class="w-full py-1.5 px-2.5 rounded bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-300 font-medium transition disabled:opacity-40"
-            @click="handleSelectAllDefault"
-          >
-            一键选中全部默认高度建筑 ({{ counts.default }} 栋)
-          </button>
+          <a-button block :disabled="counts.default === 0" @click="handleSelectAllDefault">
+            选中全部默认高度建筑（{{ counts.default }} 栋）
+          </a-button>
 
           <div class="grid grid-cols-3 gap-1.5">
-            <button
+            <a-button
               v-for="delta in [-3, 3, 6]"
               :key="delta"
-              class="py-1.5 rounded bg-gis-bg hover:bg-slate-700 border border-gis-border text-slate-200 font-mono"
-              @click="
-                store.batchAdjustHeight({
-                  buildingIds: batchTargetIds,
-                  filterHeightSource: batchTargetIds ? undefined : 'default',
-                  mode: 'delta',
-                  value: delta,
-                })
-              "
+              class="font-mono tabular-nums"
+              @click="batchAdjust('delta', delta)"
             >
-              {{ delta > 0 ? `+${delta}m` : `${delta}m` }}
-            </button>
+              {{ delta > 0 ? `+${delta} m` : `${delta} m` }}
+            </a-button>
           </div>
 
           <div class="flex gap-1.5">
-            <input
-              v-model.number="batchSetValue"
-              type="number"
-              step="0.5"
-              min="2"
-              max="300"
-              class="flex-1 bg-gis-bg border border-gis-border rounded px-2 py-1 font-mono text-slate-100"
-            />
-            <button
-              class="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white"
-              @click="
-                store.batchAdjustHeight({
-                  buildingIds: batchTargetIds,
-                  filterHeightSource: batchTargetIds ? undefined : 'default',
-                  mode: 'set',
-                  value: batchSetValue,
-                })
-              "
-            >
-              统一设高
-            </button>
+            <a-input-number v-model:value="batchSetValue" :min="2" :max="300" :step="0.5" class="flex-1" />
+            <a-button type="primary" @click="batchAdjust('set', batchSetValue)">统一设高</a-button>
           </div>
 
           <div class="flex gap-1.5">
-            <input
-              v-model.number="batchScaleValue"
-              type="number"
-              step="0.1"
-              min="0.2"
-              max="5"
-              class="flex-1 bg-gis-bg border border-gis-border rounded px-2 py-1 font-mono text-slate-100"
-            />
-            <button
-              class="px-3 py-1 rounded bg-gis-surface hover:bg-slate-700 border border-gis-border text-slate-200"
-              @click="
-                store.batchAdjustHeight({
-                  buildingIds: batchTargetIds,
-                  filterHeightSource: batchTargetIds ? undefined : 'default',
-                  mode: 'scale',
-                  value: batchScaleValue,
-                })
-              "
-            >
-              按比例缩放
-            </button>
+            <a-input-number v-model:value="batchScaleValue" :min="0.2" :max="5" :step="0.1" class="flex-1" />
+            <a-button @click="batchAdjust('scale', batchScaleValue)">按比例缩放</a-button>
           </div>
-        </div>
+        </section>
       </template>
 
       <!-- Building List Tab -->
-      <div v-else class="space-y-2.5">
-        <div class="flex gap-1 text-[11px]">
-          <button
-            v-for="ft in filterTabs"
-            :key="ft.key"
-            :class="[
-              'flex-1 py-1 rounded border transition',
-              store.heightFilter === ft.key
-                ? 'bg-sky-600/30 border-sky-500 text-sky-300'
-                : 'bg-gis-bg border-gis-border text-slate-400 hover:text-slate-200',
-            ]"
-            @click="store.heightFilter = ft.key"
+      <template v-else>
+        <a-segmented
+          :value="store.heightFilter"
+          :options="filterOptions"
+          block
+          size="small"
+          class="mb-2"
+          @change="onHeightFilterChange"
+        />
+
+        <div class="mb-2.5 flex items-center gap-1.5">
+          <a-input
+            v-model:value="searchId"
+            placeholder="搜索建筑 #ID"
+            size="small"
+            allow-clear
+            class="flex-1"
           >
-            {{ ft.label }}
-          </button>
+            <template #prefix><Search class="h-3 w-3 text-slate-500" /></template>
+          </a-input>
+          <a-select v-model:value="sortBy" :options="sortOptions" size="small" class="w-[92px] shrink-0" />
         </div>
 
-        <div v-if="filteredList.length === 0" class="text-xs text-slate-500 text-center py-8">
-          暂无匹配建筑
-        </div>
+        <a-empty
+          v-if="filteredList.length === 0"
+          :image="simpleEmpty"
+          description="没有符合条件的建筑"
+          class="!my-12"
+        />
+
         <div v-else class="space-y-1">
           <button
             v-for="f in filteredList.slice(0, 300)"
             :key="f.properties.id"
+            type="button"
             :class="[
-              'w-full text-left px-2.5 py-2 rounded border text-xs flex items-center justify-between transition',
+              'flex w-full items-center justify-between rounded-md border px-2.5 py-2 text-left text-xs transition',
               store.selectedIds.includes(f.properties.id)
-                ? 'bg-sky-900/40 border-sky-500 text-white'
-                : 'bg-gis-bg/70 border-gis-border text-slate-300 hover:bg-gis-surface',
+                ? 'border-sky-500 bg-sky-500/15 text-white'
+                : 'border-gis-border bg-gis-bg/70 text-slate-300 hover:border-slate-500 hover:bg-gis-surface',
             ]"
             @click="flyToFeature(f.properties.id)"
           >
-            <div class="flex items-center gap-2">
-              <span
-                :class="[
-                  'w-2 h-2 rounded-full',
-                  SOURCE_META[f.properties.height_source]?.dotClass ?? 'bg-slate-400',
-                ]"
-              />
-              <span class="font-mono font-medium">#{{ f.properties.id }}</span>
-              <span class="text-[11px] text-slate-400">{{ f.properties.area_m2.toFixed(0) }} m²</span>
-            </div>
-            <div class="font-mono text-sky-300">
-              {{ f.properties.height.toFixed(1) }}m · {{ f.properties.floors }}F
-            </div>
+            <span class="flex items-center gap-2">
+              <span :class="['src-dot', SOURCE_META[f.properties.height_source]?.dotClass ?? 'bg-slate-400']" />
+              <span class="font-medium tabular-nums">#{{ f.properties.id }}</span>
+              <span class="text-[11px] tabular-nums text-slate-400">{{ f.properties.area_m2.toFixed(0) }} m²</span>
+            </span>
+            <span class="font-mono text-[11px] tabular-nums text-sky-300">
+              {{ f.properties.height.toFixed(1) }} m · {{ f.properties.floors }} 层
+            </span>
           </button>
-          <div v-if="filteredList.length > 300" class="text-[11px] text-slate-500 text-center py-1">
-            仅展示前 300 栋（共 {{ filteredList.length }} 栋）
+          <div v-if="filteredList.length > 300" class="py-1.5 text-center text-[11px] text-slate-500">
+            仅展示前 300 栋，共 {{ filteredList.length }} 栋
           </div>
         </div>
-      </div>
+      </template>
     </div>
   </aside>
 </template>

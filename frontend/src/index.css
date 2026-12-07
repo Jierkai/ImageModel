@@ -2,47 +2,200 @@
 @tailwind components;
 @tailwind utilities;
 
-html,
-body,
-#root {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  background-color: #0b101b;
-  color: #e2e8f0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b101b;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Inter',
+      sans-serif;
+  }
+
+  /* MapLibre & Cesium dark workbench refinements */
+  .maplibregl-ctrl-group {
+    background: rgba(17, 24, 39, 0.92) !important;
+    border: 1px solid #273349 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+    overflow: hidden;
+  }
+  .maplibregl-ctrl-group button {
+    filter: invert(0.9);
+  }
+  .maplibregl-ctrl-group button + button {
+    border-top-color: rgba(148, 163, 184, 0.25) !important;
+  }
+  .maplibregl-ctrl-attrib {
+    background: rgba(11, 16, 27, 0.72) !important;
+    color: #94a3b8 !important;
+  }
+  .maplibregl-ctrl-scale {
+    background: rgba(11, 16, 27, 0.8) !important;
+    color: #94a3b8 !important;
+    border-color: #475569 !important;
+    border-radius: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cesium-viewer-bottom {
+    display: none !important;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2b384f;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+  }
 }
 
-/* MapLibre & Cesium dark workbench refinements */
-.maplibregl-ctrl-group {
-  background: rgba(17, 24, 39, 0.9) !important;
-  border: 1px solid #273349 !important;
+/* Ant Design Vue 4 + Tailwind Preflight compatibility & dark studio craft */
+.ant-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
-.maplibregl-ctrl-group button {
-  filter: invert(0.9);
+.ant-btn > svg,
+.ant-btn .anticon {
+  flex-shrink: 0;
 }
-.maplibregl-ctrl-attrib {
-  background: rgba(11, 16, 27, 0.72) !important;
+.ant-btn-icon-only {
+  gap: 0;
+}
+.ant-btn-primary:not(:disabled) {
+  background-color: #0284c7;
+}
+.ant-btn-primary:not(:disabled):hover {
+  background-color: #0ea5e9;
+}
+.ant-btn-primary.ant-btn-dangerous:not(:disabled) {
+  background-color: #dc2626;
+}
+.ant-btn-primary.ant-btn-dangerous:not(:disabled):hover {
+  background-color: #ef4444;
+}
+
+/* Prevent AntD CSS-in-JS 90px default width from overriding Tailwind w-full */
+.ant-input-number.w-full {
+  width: 100% !important;
+}
+
+/* Crisp dark elevation borders for floating overlays & modals */
+.ant-modal .ant-modal-content {
+  border: 1px solid #273349;
+  padding: 18px 20px;
+}
+.ant-modal .ant-modal-header {
+  border-bottom: 1px solid #1e293b;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+}
+.ant-modal .ant-modal-footer {
+  border-top: 1px solid #1e293b;
+  padding-top: 12px;
+  margin-top: 16px;
+}
+.ant-dropdown .ant-dropdown-menu,
+.ant-select-dropdown,
+.ant-popover .ant-popover-inner,
+.ant-tooltip .ant-tooltip-inner {
+  border: 1px solid #273349;
+}
+.ant-segmented {
+  border: 1px solid #1e293b;
+}
+.ant-segmented .ant-segmented-item-selected {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(56, 189, 248, 0.22);
+}
+.ant-badge .ant-badge-status-text {
+  font-size: 11px !important;
   color: #94a3b8 !important;
 }
-
-.cesium-viewer-bottom {
-  display: none !important;
+.ant-checkbox-wrapper {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+.ant-checkbox-wrapper .ant-checkbox {
+  top: 0.2em;
+}
+.ant-form-item-label > label {
+  font-size: 12px !important;
+  color: #cbd5e1 !important;
 }
 
-/* Subtle custom dark scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@layer components {
+  /* Floating control surfaces laid over the 2D / 3D viewports */
+  .float-panel {
+    @apply bg-gis-panel/95 backdrop-blur-md border border-gis-border/90 rounded-lg;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  /* Height-source semantics: shared by the inspector, the map legend and records */
+  .src-tag {
+    @apply inline-flex items-center gap-1 px-1.5 rounded text-[11px] leading-5 border whitespace-nowrap;
+  }
+  .src-tag--ndsm {
+    @apply text-emerald-300 border-emerald-500/40 bg-emerald-500/10;
+  }
+  .src-tag--default {
+    @apply text-amber-300 border-amber-500/40 bg-amber-500/10;
+  }
+  .src-tag--manual {
+    @apply text-blue-300 border-blue-500/40 bg-blue-500/10;
+  }
+  .src-dot {
+    @apply inline-block w-2 h-2 rounded-full shrink-0;
+  }
+  .src-dot--ndsm {
+    @apply bg-emerald-400;
+  }
+  .src-dot--default {
+    @apply bg-amber-400;
+  }
+  .src-dot--manual {
+    @apply bg-blue-400;
+  }
+
+  .section-label {
+    @apply text-[11px] font-medium tracking-wide text-slate-400;
+  }
+
+  .meta-tag {
+    @apply inline-flex items-center rounded border border-slate-700/70 bg-slate-800/80 px-1.5 text-[11px] leading-5 whitespace-nowrap;
+  }
 }
-::-webkit-scrollbar-track {
-  background: #0f172a;
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
-::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 3px;
+
+.toast-item {
+  animation: toast-in 0.18s ease-out;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-item {
+    animation: none;
+  }
 }

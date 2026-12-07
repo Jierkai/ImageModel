@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as Cesium from 'cesium';
-import { Crosshair, Eye, Palette } from 'lucide-vue-next';
+import { Box, Crosshair, Eye, X } from 'lucide-vue-next';
 import { useWorkbenchStore } from '../stores/workbench';
 import { polygonCentroid } from '../utils/geometry';
 
@@ -37,8 +37,16 @@ const gizmoState = {
 };
 
 const colorMode = ref<ColorMode>('pbr_white');
+const colorOptions = [
+  { value: 'pbr_white', label: '白模原色' },
+  { value: 'height_source', label: '高度来源' },
+];
 const opacity = ref(0.96);
 const liveHud = ref<{ id: number; height: number; floors: number; dragging: boolean } | null>(null);
+
+function onColorModeChange(val: string | number) {
+  colorMode.value = val as ColorMode;
+}
 
 function applyTilesetStyle(
   ts: Cesium.Cesium3DTileset | null,
@@ -281,6 +289,16 @@ function handleFlyToTileset() {
   }
 }
 
+function handleKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && store.selectedIds.length > 0) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (store.viewMode === '3d') {
+      store.setSelectedIds([]);
+    }
+  }
+}
+
 onMounted(() => {
   if (!containerRef.value) return;
 
@@ -428,9 +446,11 @@ onMounted(() => {
   syncSatelliteImagery();
   void syncTileset();
   syncDynamicSelectionGizmo();
+  window.addEventListener('keydown', handleKeyDown);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeyDown);
   resizeObserver?.disconnect();
   screenHandler?.destroy();
   if (viewer && !viewer.isDestroyed()) {
@@ -480,71 +500,55 @@ watch(
 </script>
 
 <template>
-  <div class="relative w-full h-full overflow-hidden bg-gis-bg">
-    <div ref="containerRef" class="w-full h-full" />
+  <div class="relative h-full w-full overflow-hidden bg-gis-bg">
+    <div ref="containerRef" class="h-full w-full" />
 
-    <!-- Top-Right Floating 3D Style Controls -->
-    <div class="absolute top-3 right-3 bg-gis-panel/90 backdrop-blur border border-gis-border rounded-lg p-2 flex items-center gap-2 text-xs shadow-xl z-10">
-      <button
-        :class="[
-          'flex items-center gap-1.5 px-2.5 py-1 rounded border transition',
-          colorMode === 'height_source'
-            ? 'bg-amber-600/25 border-amber-500/50 text-amber-300'
-            : 'bg-gis-surface border-gis-border text-slate-200 hover:bg-slate-700',
-        ]"
-        @click="colorMode = colorMode === 'pbr_white' ? 'height_source' : 'pbr_white'"
-      >
-        <Palette class="w-3.5 h-3.5" />
-        <span>{{ colorMode === 'pbr_white' ? '白模 PBR 原色' : '按高度来源着色' }}</span>
-      </button>
-
-      <div class="flex items-center gap-1.5 px-1.5 text-[11px] text-slate-300">
-        <Eye class="w-3.5 h-3.5 text-slate-400" />
-        <input
-          v-model.number="opacity"
-          type="range"
-          min="0.3"
-          max="1"
-          step="0.05"
-          class="w-16 accent-sky-500"
-        />
-      </div>
-
-      <button
-        title="一键定位建筑白模群"
-        class="flex items-center gap-1 px-2 py-1 rounded bg-gis-surface hover:bg-slate-700 border border-gis-border text-sky-400"
-        @click="handleFlyToTileset"
-      >
-        <Crosshair class="w-3.5 h-3.5" />
-        <span>定位</span>
-      </button>
+    <!-- View controls -->
+    <div class="float-panel absolute right-3 top-3 z-10 flex items-center gap-2 p-1.5 text-xs">
+      <a-segmented :value="colorMode" :options="colorOptions" size="small" @change="onColorModeChange" />
+      <div class="h-4 w-px bg-gis-border" />
+      <a-tooltip title="白模透明度">
+        <div class="flex items-center gap-1.5 px-1">
+          <Eye class="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <a-slider v-model:value="opacity" :min="0.3" :max="1" :step="0.05" :tooltip-open="false" class="!my-0 !w-16" />
+          <span class="w-8 text-right font-mono text-[11px] tabular-nums text-slate-400">{{ Math.round(opacity * 100) }}%</span>
+        </div>
+      </a-tooltip>
+      <a-tooltip title="定位到建筑白模">
+        <a-button size="small" type="text" class="!h-6 !w-6 !p-0" @click="handleFlyToTileset">
+          <template #icon><Crosshair class="h-3.5 w-3.5 text-sky-400" /></template>
+        </a-button>
+      </a-tooltip>
     </div>
 
-    <!-- Live 60fps Drag Height HUD -->
-    <div
-      v-if="liveHud"
-      class="absolute bottom-3 left-3 bg-gis-panel/95 backdrop-blur border border-sky-500/60 rounded-lg px-3 py-2 text-xs shadow-xl z-10 flex items-center gap-3"
-    >
+    <!-- Live drag height readout -->
+    <div v-if="liveHud" class="float-panel absolute bottom-3 left-3 z-10 flex items-start gap-3 !border-sky-500/40 px-3 py-2 text-xs">
       <div>
-        <div class="text-[10px] text-sky-400 uppercase tracking-wider">
-          {{ liveHud.dragging ? '正在 60fps 拖拽调高...' : '已选中 · 可拖动顶面蓝点上下调高' }}
+        <div class="flex items-center gap-1.5 text-[11px] text-sky-400">
+          <span :class="['h-1.5 w-1.5 rounded-full bg-sky-400', liveHud.dragging && 'animate-ping']" />
+          <span>{{ liveHud.dragging ? '正在拖拽调高（松开自动保存）' : '拖动建筑顶面蓝色手柄实时调高' }}</span>
         </div>
-        <div class="font-mono text-sm font-bold text-white">
-          建筑 #{{ liveHud.id }} · {{ liveHud.height.toFixed(1) }} m ({{ liveHud.floors }} 层)
+        <div class="mt-0.5 font-mono text-sm font-semibold tabular-nums text-white">
+          建筑 #{{ liveHud.id }} · {{ liveHud.height.toFixed(1) }} m · {{ liveHud.floors }} 层
         </div>
       </div>
+      <a-tooltip title="取消选择">
+        <a-button type="text" size="small" class="!h-5 !w-5 !p-0 text-slate-400 hover:!text-white" @click="store.setSelectedIds([])">
+          <template #icon><X class="h-3.5 w-3.5" /></template>
+        </a-button>
+      </a-tooltip>
     </div>
 
-    <!-- Empty 3D Tiles Hint -->
-    <div
-      v-if="!store.activeProject?.tiles3d_ready"
-      class="absolute inset-0 pointer-events-none flex items-center justify-center"
-    >
-      <div class="bg-gis-panel/85 backdrop-blur border border-gis-border rounded-xl px-5 py-4 text-center max-w-sm shadow-2xl">
-        <div class="text-sm font-semibold text-slate-200 mb-1">尚未生成 3D Tiles 1.1 白模</div>
-        <div class="text-xs text-slate-400 leading-relaxed">
-          请先在顶部「数据接入」挂载影像（或导入 Step 0 验证建筑样例），或运行「AI 识别」，系统将自动烘焙带 PBR 材质的 Cesium 3D Tiles 1.1。
+    <!-- Empty state -->
+    <div v-if="!store.activeProject?.tiles3d_ready" class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+      <div class="float-panel max-w-sm px-6 py-5 text-center">
+        <div class="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-sky-400 ring-1 ring-inset ring-slate-700">
+          <Box class="h-4 w-4" />
         </div>
+        <div class="text-sm font-semibold text-slate-100">还没有生成 3D 白模</div>
+        <p class="mt-1 text-xs leading-relaxed text-slate-400">
+          在「1 接入数据」中导入样例建筑，或运行一次「2 AI 识别」，系统会自动生成带 PBR 材质的 Cesium 3D Tiles 1.1 白模。
+        </p>
       </div>
     </div>
   </div>

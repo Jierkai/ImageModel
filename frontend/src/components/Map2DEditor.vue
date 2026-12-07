@@ -7,6 +7,7 @@ import {
   Combine,
   Crop,
   Edit3,
+  FolderOpen,
   Layers,
   Loader2,
   MousePointer2,
@@ -21,6 +22,7 @@ import {
   Wand2,
 } from 'lucide-vue-next';
 import { api } from '../services/api';
+import { useDataActions } from '../composables/useDataActions';
 import { useWorkbenchStore } from '../stores/workbench';
 import type { GeoJSONPolygon, SamPredictResponse, SamPromptPoint, ToolMode } from '../types';
 import {
@@ -35,6 +37,7 @@ import {
 } from '../utils/geometry';
 
 const store = useWorkbenchStore();
+const { mountWanhua, submittingData } = useDataActions();
 
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
 
@@ -486,7 +489,7 @@ onMounted(() => {
     doubleClickZoom: false,
   });
 
-  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
   map.on('load', () => {
@@ -940,165 +943,159 @@ const toolItems: Array<{ mode: ToolMode; title: string }> = [
 </script>
 
 <template>
-  <div class="relative w-full h-full overflow-hidden bg-gis-bg">
-    <div ref="containerRef" class="w-full h-full" />
+  <div class="relative h-full w-full overflow-hidden bg-gis-bg">
+    <div ref="containerRef" class="h-full w-full" />
 
-    <!-- Left Vertical GIS Refinement Toolbar -->
-    <div class="absolute left-3 top-3 flex flex-col gap-1 bg-gis-panel/95 backdrop-blur border border-gis-border rounded-lg p-1.5 shadow-xl z-10">
-      <button
-        v-for="t in toolItems"
-        :key="t.mode"
-        :title="t.title"
-        :class="[
-          'p-2 rounded transition',
-          store.toolMode === t.mode
-            ? 'bg-sky-600 text-white shadow'
-            : 'text-slate-300 hover:bg-gis-surface hover:text-white',
-        ]"
-        @click="store.toolMode = t.mode"
-      >
-        <MousePointer2 v-if="t.mode === 'select'" class="w-4 h-4" />
-        <Wand2 v-else-if="t.mode === 'sam_magic'" class="w-4 h-4 text-cyan-300" />
-        <Edit3 v-else-if="t.mode === 'edit_vertices'" class="w-4 h-4" />
-        <Pentagon v-else-if="t.mode === 'draw_polygon'" class="w-4 h-4" />
-        <Square v-else-if="t.mode === 'draw_rect'" class="w-4 h-4" />
-        <Crop v-else-if="t.mode === 'draw_roi'" class="w-4 h-4" />
-        <Scissors v-else class="w-4 h-4" />
-      </button>
+    <!-- Left tool rail: editing tools, selection actions, history -->
+    <div class="float-panel absolute left-3 top-3 z-10 flex flex-col gap-0.5 p-1">
+      <a-tooltip v-for="t in toolItems" :key="t.mode" :title="t.title" placement="right">
+        <a-button
+          :type="store.toolMode === t.mode ? 'primary' : 'text'"
+          size="small"
+          class="!h-8 !w-8 !p-0"
+          @click="store.toolMode = t.mode"
+        >
+          <template #icon>
+            <MousePointer2 v-if="t.mode === 'select'" class="h-4 w-4" />
+            <Wand2 v-else-if="t.mode === 'sam_magic'" :class="['h-4 w-4', store.toolMode !== 'sam_magic' && 'text-cyan-300']" />
+            <Edit3 v-else-if="t.mode === 'edit_vertices'" class="h-4 w-4" />
+            <Pentagon v-else-if="t.mode === 'draw_polygon'" class="h-4 w-4" />
+            <Square v-else-if="t.mode === 'draw_rect'" class="h-4 w-4" />
+            <Crop v-else-if="t.mode === 'draw_roi'" class="h-4 w-4" />
+            <Scissors v-else class="h-4 w-4" />
+          </template>
+        </a-button>
+      </a-tooltip>
 
-      <div class="h-px bg-gis-border my-0.5" />
+      <div class="my-1 h-px bg-gis-border" />
 
-      <button
-        :disabled="store.selectedIds.length < 2"
-        title="多选合并建筑 (Merge)"
-        class="p-2 rounded text-slate-300 hover:bg-gis-surface hover:text-white disabled:opacity-35 transition"
-        @click="store.mergeSelected()"
-      >
-        <Combine class="w-4 h-4" />
-      </button>
-      <button
-        :disabled="store.selectedIds.length === 0"
-        title="一键直角规则化 (buildingregulariser)"
-        class="p-2 rounded text-emerald-400 hover:bg-gis-surface disabled:opacity-35 transition"
-        @click="store.regularizeSelected()"
-      >
-        <Sparkles class="w-4 h-4" />
-      </button>
-      <button
-        :disabled="store.selectedIds.length === 0"
-        title="删除选中建筑"
-        class="p-2 rounded text-red-400 hover:bg-red-950/60 disabled:opacity-35 transition"
-        @click="store.deleteSelectedWithHistory()"
-      >
-        <Trash2 class="w-4 h-4" />
-      </button>
+      <a-tooltip title="合并选中的建筑" placement="right">
+        <a-button type="text" size="small" class="!h-8 !w-8 !p-0" :disabled="store.selectedIds.length < 2" @click="store.mergeSelected()">
+          <template #icon><Combine class="h-4 w-4" /></template>
+        </a-button>
+      </a-tooltip>
+      <a-tooltip title="直角规则化轮廓" placement="right">
+        <a-button type="text" size="small" class="!h-8 !w-8 !p-0" :disabled="store.selectedIds.length === 0" @click="store.regularizeSelected()">
+          <template #icon><Sparkles class="h-4 w-4 text-emerald-400" /></template>
+        </a-button>
+      </a-tooltip>
+      <a-tooltip title="删除选中的建筑" placement="right">
+        <a-button type="text" size="small" class="!h-8 !w-8 !p-0" :disabled="store.selectedIds.length === 0" @click="store.deleteSelectedWithHistory()">
+          <template #icon><Trash2 class="h-4 w-4 text-red-400" /></template>
+        </a-button>
+      </a-tooltip>
 
-      <div class="h-px bg-gis-border my-0.5" />
+      <div class="my-1 h-px bg-gis-border" />
 
-      <button
-        :disabled="store.undoStack.length === 0"
-        title="撤销 (Cmd/Ctrl+Z)"
-        class="p-2 rounded text-slate-300 hover:bg-gis-surface disabled:opacity-35 transition"
-        @click="store.undo()"
-      >
-        <Undo2 class="w-4 h-4" />
-      </button>
-      <button
-        :disabled="store.redoStack.length === 0"
-        title="重做 (Cmd/Ctrl+Shift+Z)"
-        class="p-2 rounded text-slate-300 hover:bg-gis-surface disabled:opacity-35 transition"
-        @click="store.redo()"
-      >
-        <Redo2 class="w-4 h-4" />
-      </button>
+      <a-tooltip title="撤销（Cmd/Ctrl + Z）" placement="right">
+        <a-button type="text" size="small" class="!h-8 !w-8 !p-0" :disabled="store.undoStack.length === 0" @click="store.undo()">
+          <template #icon><Undo2 class="h-4 w-4" /></template>
+        </a-button>
+      </a-tooltip>
+      <a-tooltip title="重做（Cmd/Ctrl + Shift + Z）" placement="right">
+        <a-button type="text" size="small" class="!h-8 !w-8 !p-0" :disabled="store.redoStack.length === 0" @click="store.redo()">
+          <template #icon><Redo2 class="h-4 w-4" /></template>
+        </a-button>
+      </a-tooltip>
 
       <template v-if="store.elevationOverlayRaster">
-        <div class="h-px bg-gis-border my-0.5" />
-        <button
-          title="切换 DSM/nDSM 覆盖叠层"
-          :class="[
-            'p-2 rounded transition',
-            store.showDsmOverlay ? 'bg-amber-600 text-white' : 'text-amber-400 hover:bg-gis-surface',
-          ]"
-          @click="store.showDsmOverlay = !store.showDsmOverlay"
-        >
-          <Layers class="w-4 h-4" />
-        </button>
+        <div class="my-1 h-px bg-gis-border" />
+        <a-tooltip title="切换 DSM / nDSM 高程叠层" placement="right">
+          <a-button
+            :type="store.showDsmOverlay ? 'primary' : 'text'"
+            size="small"
+            class="!h-8 !w-8 !p-0"
+            @click="store.showDsmOverlay = !store.showDsmOverlay"
+          >
+            <template #icon><Layers :class="['h-4 w-4', !store.showDsmOverlay && 'text-amber-400']" /></template>
+          </a-button>
+        </a-tooltip>
       </template>
     </div>
 
-    <!-- Top Hint Pill -->
-    <div class="absolute top-3 left-1/2 -translate-x-1/2 bg-gis-panel/90 backdrop-blur border border-gis-border rounded-full px-3.5 py-1 text-[11px] text-slate-200 shadow-lg pointer-events-none z-10 flex items-center gap-2 max-w-[70%] truncate">
-      <span class="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+    <!-- Tool hint or live measurement (adapts cleanly to 2D vs split mode without overlapping top switcher) -->
+    <div
+      :class="[
+        'float-panel pointer-events-none absolute z-10 flex items-center gap-2 rounded-full px-3.5 py-1 text-[11px] text-slate-200',
+        store.viewMode === 'split'
+          ? 'left-[58px] top-3 max-w-[calc(100%-210px)]'
+          : 'left-1/2 top-[52px] max-w-[68%] -translate-x-1/2',
+      ]"
+    >
+      <span
+        :class="[
+          'h-1.5 w-1.5 shrink-0 rounded-full',
+          store.toolMode === 'sam_magic' ? 'bg-cyan-400' : 'bg-sky-400',
+        ]"
+      />
       <span class="truncate">{{ measureHint || TOOL_HINTS[store.toolMode] }}</span>
     </div>
 
-    <!-- SAM 2.1 Floating Control Bar -->
+    <!-- 2D Empty State Onboarding -->
+    <div
+      v-if="!store.satelliteRaster"
+      class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4"
+    >
+      <div class="float-panel pointer-events-auto max-w-sm px-6 py-5 text-center">
+        <div class="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 ring-1 ring-inset ring-sky-500/30">
+          <FolderOpen class="h-4 w-4" />
+        </div>
+        <div class="text-sm font-semibold text-slate-100">尚未接入卫星影像</div>
+        <p class="mt-1 text-xs leading-relaxed text-slate-400">
+          在顶部步骤「1 接入数据」中挂载本机 GeoTIFF 或上传影像，系统会自动生成 COG 金字塔并支持 AI 识别与 2D 精修。
+        </p>
+        <div v-if="store.health?.sample_satellite_available" class="mt-3.5 flex justify-center">
+          <a-button type="primary" size="small" :loading="submittingData" @click="mountWanhua">
+            <template #icon><FolderOpen class="h-3.5 w-3.5" /></template>
+            一键挂载样例 wanhua.tif
+          </a-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SAM 2.1 floating control bar (stacked cleanly above bottom legend) -->
     <div
       v-if="store.toolMode === 'sam_magic'"
-      class="absolute bottom-12 left-1/2 -translate-x-1/2 bg-gis-panel/95 backdrop-blur border border-cyan-500/40 rounded-xl px-3.5 py-2 shadow-2xl z-20 flex flex-wrap items-center gap-3 text-xs"
+      class="float-panel absolute bottom-12 left-1/2 z-20 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-3 !border-cyan-500/40 px-3.5 py-2 text-xs"
     >
-      <div class="flex items-center gap-1.5 text-cyan-300 font-medium">
-        <Loader2 v-if="samLoading" class="w-3.5 h-3.5 animate-spin" />
-        <Wand2 v-else class="w-3.5 h-3.5" />
-        <span>SAM 2.1 魔棒</span>
-      </div>
+      <span class="flex items-center gap-1.5 font-medium text-cyan-300">
+        <Loader2 v-if="samLoading" class="h-3.5 w-3.5 animate-spin" />
+        <Wand2 v-else class="h-3.5 w-3.5" />
+        SAM 2.1 魔棒
+      </span>
 
       <div class="h-4 w-px bg-gis-border" />
 
-      <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
-        <input v-model="samInstantCommit" type="checkbox" class="accent-cyan-500" />
-        <span>极速连点直出</span>
-      </label>
-
-      <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
-        <input v-model="samRegularize" type="checkbox" class="accent-cyan-500" />
-        <span>直角/圆罐规则化</span>
-      </label>
+      <a-checkbox v-model:checked="samInstantCommit" class="!text-slate-200">极速连点直出</a-checkbox>
+      <a-checkbox v-model:checked="samRegularize" class="!text-slate-200">直角 / 圆罐规则化</a-checkbox>
 
       <template v-if="samPreview">
         <div class="h-4 w-px bg-gis-border" />
-        <span class="font-mono text-[11px] text-cyan-200">
-          {{ samPreview.area_m2.toFixed(0) }} m² · IoU {{ samPreview.iou_score.toFixed(2) }} ·
-          {{
-            samPreview.cache_hit
-              ? `缓存 ${samPreview.decoder_ms.toFixed(0)}ms`
-              : `${samPreview.total_ms.toFixed(0)}ms`
-          }}
+        <span class="font-mono text-[11px] tabular-nums text-cyan-200">
+          {{ samPreview.area_m2.toFixed(0) }} m²，IoU {{ samPreview.iou_score.toFixed(2) }}，
+          {{ samPreview.cache_hit ? `缓存 ${samPreview.decoder_ms.toFixed(0)}ms` : `${samPreview.total_ms.toFixed(0)}ms` }}
         </span>
-        <button
-          class="flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-medium transition"
-          @click="confirmSamPreview"
-        >
-          <Check class="w-3.5 h-3.5" />
-          <span>确认入库 (Enter)</span>
-        </button>
-        <button
-          class="flex items-center gap-1 px-2 py-1 rounded bg-gis-surface hover:bg-slate-700 text-slate-300 transition"
-          @click="clearSamDraft"
-        >
-          <RotateCcw class="w-3.5 h-3.5" />
-          <span>重选</span>
-        </button>
+        <a-button type="primary" size="small" @click="confirmSamPreview">
+          <template #icon><Check class="h-3.5 w-3.5" /></template>
+          确认入库（Enter）
+        </a-button>
+        <a-button size="small" @click="clearSamDraft">
+          <template #icon><RotateCcw class="h-3.5 w-3.5" /></template>
+          重选
+        </a-button>
       </template>
       <span v-else-if="!samLoading" class="text-[11px] text-slate-400">
-        {{ samInstantCommit ? '点击任意漏检储罐/厂房即刻抠图入库' : '左键点目标 · 右键点背景排除 · Backspace 撤点' }}
+        {{ samInstantCommit ? '点击漏检的储罐或厂房，即刻抠图入库' : '左键点目标，右键点背景排除，Backspace 撤回上一个点' }}
       </span>
     </div>
 
-    <!-- Bottom-left Legend & Coordinates -->
-    <div class="absolute left-3 bottom-3 bg-gis-panel/90 backdrop-blur border border-gis-border rounded-lg px-2.5 py-1.5 text-[11px] flex items-center gap-3 z-10">
-      <span class="flex items-center gap-1 text-emerald-400">
-        <span class="w-2 h-2 rounded-sm bg-emerald-400" /> nDSM
-      </span>
-      <span class="flex items-center gap-1 text-amber-400">
-        <span class="w-2 h-2 rounded-sm bg-amber-400" /> 默认待核
-      </span>
-      <span class="flex items-center gap-1 text-blue-400">
-        <span class="w-2 h-2 rounded-sm bg-blue-400" /> 手动精修
-      </span>
-      <span v-if="cursorCoords" class="font-mono text-slate-400 border-l border-gis-border pl-2">
-        {{ cursorCoords[0].toFixed(5) }}°E, {{ cursorCoords[1].toFixed(5) }}°N
+    <!-- Legend & cursor coordinates -->
+    <div class="float-panel absolute bottom-3 left-3 z-10 flex items-center gap-3 px-2.5 py-1.5 text-[11px]">
+      <span class="flex items-center gap-1.5 text-slate-300"><span class="src-dot src-dot--ndsm" />nDSM 实测</span>
+      <span class="flex items-center gap-1.5 text-slate-300"><span class="src-dot src-dot--default" />默认待核</span>
+      <span class="flex items-center gap-1.5 text-slate-300"><span class="src-dot src-dot--manual" />人工精修</span>
+      <span v-if="cursorCoords" class="border-l border-gis-border pl-2 font-mono tabular-nums text-slate-400">
+        {{ cursorCoords[1].toFixed(5) }}°N，{{ cursorCoords[0].toFixed(5) }}°E
       </span>
     </div>
   </div>

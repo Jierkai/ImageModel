@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@turf/turf": "^7.1.0",
+    "ant-design-vue": "^4.2.6",
     "cesium": "^1.124.0",
     "lucide-vue-next": "^0.468.0",
     "maplibre-gl": "^4.7.1",

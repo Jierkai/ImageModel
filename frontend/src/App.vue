@@ -1,14 +1,38 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
-import { X } from 'lucide-vue-next';
+import { h, onBeforeUnmount, onMounted } from 'vue';
+import { Box, Map as MapIcon, SplitSquareHorizontal } from 'lucide-vue-next';
+import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import Cesium3DViewer from './components/Cesium3DViewer.vue';
 import InspectorPanel from './components/InspectorPanel.vue';
 import Map2DEditor from './components/Map2DEditor.vue';
 import TaskMonitor from './components/TaskMonitor.vue';
+import ToastHost from './components/ToastHost.vue';
 import TopBar from './components/TopBar.vue';
 import { useWorkbenchStore } from './stores/workbench';
+import type { ViewMode } from './types';
+import { workbenchTheme } from './theme';
 
 const store = useWorkbenchStore();
+
+const viewOptions = [
+  {
+    value: '2d',
+    label: () => h('span', { class: 'inline-flex items-center gap-1.5' }, [h(MapIcon, { class: 'h-3.5 w-3.5' }), '2D 精修']),
+  },
+  {
+    value: 'split',
+    label: () =>
+      h('span', { class: 'inline-flex items-center gap-1.5' }, [h(SplitSquareHorizontal, { class: 'h-3.5 w-3.5' }), '双屏联动']),
+  },
+  {
+    value: '3d',
+    label: () => h('span', { class: 'inline-flex items-center gap-1.5' }, [h(Box, { class: 'h-3.5 w-3.5' }), '3D 白模']),
+  },
+];
+
+function onViewChange(val: string | number) {
+  store.viewMode = val as ViewMode;
+}
 
 function handleGlobalKeyDown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -32,58 +56,39 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-gis-bg text-slate-100 overflow-hidden">
-    <TopBar />
+  <a-config-provider :locale="zhCN" :theme="workbenchTheme">
+    <div class="flex h-screen w-screen flex-col overflow-hidden bg-gis-bg text-slate-100 select-none">
+      <TopBar />
 
-    <main class="flex-1 flex min-h-0 overflow-hidden">
-      <!-- Main Viewport Area: 2D / Split / 3D -->
-      <div class="flex-1 flex min-w-0 min-h-0 relative">
-        <div
-          v-if="store.viewMode === '2d' || store.viewMode === 'split'"
-          :class="[
-            'h-full min-w-0',
-            store.viewMode === 'split' ? 'w-1/2 border-r border-gis-border' : 'w-full',
-          ]"
-        >
-          <Map2DEditor />
+      <main class="flex min-h-0 flex-1 overflow-hidden">
+        <div class="relative flex min-h-0 min-w-0 flex-1">
+          <div
+            v-if="store.viewMode === '2d' || store.viewMode === 'split'"
+            :class="[
+              'h-full min-w-0',
+              store.viewMode === 'split' ? 'w-1/2 border-r border-gis-border' : 'w-full',
+            ]"
+          >
+            <Map2DEditor />
+          </div>
+
+          <div
+            v-if="store.viewMode === '3d' || store.viewMode === 'split'"
+            :class="['h-full min-w-0', store.viewMode === 'split' ? 'w-1/2' : 'w-full']"
+          >
+            <Cesium3DViewer />
+          </div>
+
+          <div class="float-panel absolute left-1/2 top-3 z-20 -translate-x-1/2 p-1">
+            <a-segmented :value="store.viewMode" :options="viewOptions" size="small" @change="onViewChange" />
+          </div>
         </div>
 
-        <div
-          v-if="store.viewMode === '3d' || store.viewMode === 'split'"
-          :class="['h-full min-w-0', store.viewMode === 'split' ? 'w-1/2' : 'w-full']"
-        >
-          <Cesium3DViewer />
-        </div>
-      </div>
+        <InspectorPanel />
+      </main>
 
-      <!-- Right Inspector Panel -->
-      <InspectorPanel />
-    </main>
-
-    <TaskMonitor />
-
-    <!-- Toast Stack -->
-    <div
-      v-if="store.toasts.length > 0"
-      class="fixed bottom-11 right-[324px] flex flex-col gap-1.5 z-50 pointer-events-none"
-    >
-      <div
-        v-for="t in store.toasts"
-        :key="t.id"
-        :class="[
-          'pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-lg border text-xs shadow-xl backdrop-blur',
-          t.kind === 'error'
-            ? 'bg-red-950/90 border-red-500/50 text-red-200'
-            : t.kind === 'success'
-              ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
-              : 'bg-gis-panel/95 border-sky-500/50 text-slate-100',
-        ]"
-      >
-        <span>{{ t.text }}</span>
-        <button class="opacity-70 hover:opacity-100" @click="store.dismissToast(t.id)">
-          <X class="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <TaskMonitor />
+      <ToastHost />
     </div>
-  </div>
+  </a-config-provider>
 </template>
